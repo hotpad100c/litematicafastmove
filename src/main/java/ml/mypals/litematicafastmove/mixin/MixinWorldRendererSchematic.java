@@ -57,8 +57,12 @@ public class MixinWorldRendererSchematic {
         return startedDrawing || added;
     }
 
+    // Litematica 0.29.2 dropped the float parameter from renderBlockOverlay, so the arguments are
+    // captured by type instead of by position; this matches both 0.29.1 and 0.29.2.
     @Inject(method = "renderBlockOverlay", at = @At("RETURN"))
-    private void drawDetachedPlacementOverlays(OverlayRenderType type, Camera camera, float lineWidth, ProfilerFiller profiler, CallbackInfo ci) {
+    private void drawDetachedPlacementOverlays(CallbackInfo ci,
+                                               @Local(argsOnly = true) OverlayRenderType type,
+                                               @Local(argsOnly = true) Camera camera) {
         PlacementMeshRenderer.drawOverlays(type, camera);
     }
 
