@@ -1,10 +1,10 @@
 package ml.mypals.litematicafastmove.mesh;
 
-import com.mojang.blaze3d.vertex.BufferBuilder;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.config.Hotkeys;
 import fi.dy.masa.litematica.render.RenderUtils;
-import fi.dy.masa.litematica.render.schematic.BlockModelCacheSchematic;
+import fi.dy.masa.litematica.render.schematic.block.BlockModelCacheSchematic;
+import fi.dy.masa.litematica.render.schematic.buffers.BufferBuilderSchematic;
 import fi.dy.masa.litematica.render.schematic.OverlayRenderType;
 import fi.dy.masa.litematica.util.IgnoreBlockRegistry;
 import fi.dy.masa.litematica.util.OverlayType;
@@ -21,7 +21,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
@@ -38,14 +37,9 @@ final class OverlayMeshBuilder {
         BlockState get(BlockPos buildPos);
     }
 
-    // Litematica 0.27.15 / 0.28.9 / 0.29.2 把 OUTLINE 改名为 FAKE_OUTLINE，顶点需要法线和线宽
-    private static final OverlayRenderType OUTLINE = Arrays.stream(OverlayRenderType.values())
-            .filter(type -> type != OverlayRenderType.QUAD).findFirst().orElseThrow();
-    private static final boolean FAKE_LINES = OUTLINE.name().equals("FAKE_OUTLINE");
-
     private final DetachedBlockView schematic;
     private final ClientView client;
-    private final Function<OverlayRenderType, BufferBuilder> buffers;
+    private final Function<OverlayRenderType, BufferBuilderSchematic> buffers;
 
     private final boolean enableSides = Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES.getBooleanValue();
     private final boolean enableOutlines = Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_OUTLINES.getBooleanValue();
@@ -59,13 +53,13 @@ final class OverlayMeshBuilder {
     private final boolean ignoreClientFluids = Configs.Visuals.IGNORE_EXISTING_FLUIDS.getBooleanValue();
     private final boolean ignoreCropAge = Configs.Visuals.IGNORE_CROP_AGE.getBooleanValue();
     private final boolean differentBlocks = Configs.Generic.ENABLE_DIFFERENT_BLOCKS.getBooleanValue();
-    private final float lineWidth = FAKE_LINES ? configuredLineWidth() : 1.0f;
+    private final float lineWidth = configuredLineWidth();
     private final IgnoreBlockRegistry ignoreBlockRegistry = new IgnoreBlockRegistry();
 
     private final BlockPos.MutableBlockPos relPos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos posMutable = new BlockPos.MutableBlockPos();
 
-    OverlayMeshBuilder(DetachedBlockView schematic, ClientView client, Function<OverlayRenderType, BufferBuilder> buffers) {
+    OverlayMeshBuilder(DetachedBlockView schematic, ClientView client, Function<OverlayRenderType, BufferBuilderSchematic> buffers) {
         this.schematic = schematic;
         this.client = client;
         this.buffers = buffers;
@@ -91,7 +85,7 @@ final class OverlayMeshBuilder {
     }
 
     private void renderSides(OverlayType type, Color4f color, BlockPos pos, BlockState stateSchematic, boolean missing) {
-        BufferBuilder quads = this.buffers.apply(OverlayRenderType.QUAD);
+        BufferBuilderSchematic quads = this.buffers.apply(OverlayRenderType.QUAD);
         boolean useDefault = false;
 
         if (this.reducedInnerSides) {
@@ -142,7 +136,7 @@ final class OverlayMeshBuilder {
     }
 
     private void renderOutlines(OverlayType type, Color4f baseColor, BlockPos pos, BlockState stateSchematic, boolean missing) {
-        BufferBuilder lines = this.buffers.apply(OUTLINE);
+        BufferBuilderSchematic lines = this.buffers.apply(OverlayRenderType.FAKE_OUTLINE);
         Color4f color = new Color4f(baseColor.r, baseColor.g, baseColor.b, 1f);
         boolean useDefault = false;
 
@@ -168,7 +162,7 @@ final class OverlayMeshBuilder {
                 } else {
                     List<BlockStateModelPart> modelParts = getModelParts(stateSchematic);
                     if (RenderUtils.hasQuads(modelParts)) {
-                        this.drawModelOutlines(modelParts, stateSchematic, color, lines);
+                        RenderUtils.drawDebugBlockModelFakeOutlinesBatched(modelParts, stateSchematic, this.relPos, color, 0, this.lineWidth, lines);
                     } else {
                         useDefault = true;
                     }
@@ -179,7 +173,7 @@ final class OverlayMeshBuilder {
         } else if (missing && this.modelOutline) {
             List<BlockStateModelPart> modelParts = getModelParts(stateSchematic);
             if (RenderUtils.hasQuads(modelParts)) {
-                this.drawModelOutlines(modelParts, stateSchematic, color, lines);
+                RenderUtils.drawDebugBlockModelFakeOutlinesBatched(modelParts, stateSchematic, this.relPos, color, 0, this.lineWidth, lines);
             } else {
                 useDefault = true;
             }
@@ -189,21 +183,9 @@ final class OverlayMeshBuilder {
 
         if (useDefault) {
             try {
-                if (FAKE_LINES) {
-                    fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxOutlinesBatchedFakeLines(this.relPos, color, 0, this.lineWidth, lines);
-                } else {
-                    RenderUtils.drawBlockBoundingBoxOutlinesBatchedDebugLines(this.relPos, color, 0, this.lineWidth, lines);
-                }
+                fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxOutlinesBatchedFakeLines(this.relPos, color, 0, this.lineWidth, lines);
             } catch (Exception ignored) {
             }
-        }
-    }
-
-    private void drawModelOutlines(List<BlockStateModelPart> modelParts, BlockState state, Color4f color, BufferBuilder lines) {
-        if (FAKE_LINES) {
-            RenderUtils.drawDebugBlockModelFakeOutlinesBatched(modelParts, state, this.relPos, color, 0, this.lineWidth, lines);
-        } else {
-            RenderUtils.drawDebugBlockModelOutlinesBatched(modelParts, state, this.relPos, color, 0, this.lineWidth, lines);
         }
     }
 
@@ -214,7 +196,7 @@ final class OverlayMeshBuilder {
                              : Configs.Visuals.SCHEMATIC_OVERLAY_OUTLINE_WIDTH.getFloatValue();
     }
 
-    private void renderReducedEdges(BlockPos pos, OverlayType[][][] adjTypes, Color4f color, BufferBuilder lines) {
+    private void renderReducedEdges(BlockPos pos, OverlayType[][][] adjTypes, Color4f color, BufferBuilderSchematic lines) {
         OverlayType[] neighborTypes = new OverlayType[4];
         Vec3i[] neighborPositions = new Vec3i[4];
 
@@ -253,11 +235,7 @@ final class OverlayMeshBuilder {
 
                     if (posTmp.getX() == pos.getX() && posTmp.getY() == pos.getY() && posTmp.getZ() == pos.getZ()) {
                         try {
-                            if (FAKE_LINES) {
-                                RenderUtils.drawBlockBoxEdgeBatchedFakeLines(this.relPos, axis, corner, color, this.lineWidth, lines);
-                            } else {
-                                RenderUtils.drawBlockBoxEdgeBatchedDebugLines(this.relPos, axis, corner, color, this.lineWidth, lines);
-                            }
+                            RenderUtils.drawBlockBoxEdgeBatchedFakeLines(this.relPos, axis, corner, color, this.lineWidth, lines);
                         } catch (IllegalStateException ignored) {
                             return;
                         }

@@ -11,7 +11,6 @@
     "MixinConfigs",
     "MixinFluidModelRendererSchematic",
     "MixinGuiConfigs",
-    "MixinLegacyTerrainFixUniform",
     "MixinLitematicaRenderer",
     "MixinPlacementManagerTaskRebuild",
     "MixinRenderHandler",

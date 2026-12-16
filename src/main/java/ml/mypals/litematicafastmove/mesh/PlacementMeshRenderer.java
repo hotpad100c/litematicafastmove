@@ -1,14 +1,18 @@
 package ml.mypals.litematicafastmove.mesh;
 
-import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.config.Hotkeys;
+import fi.dy.masa.litematica.render.IWorldSchematicRenderer;
+import fi.dy.masa.litematica.render.schematic.ChunkRenderLayers;
 import fi.dy.masa.litematica.render.schematic.OverlayRenderType;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import ml.mypals.litematicafastmove.access.PlacementBlockAccessor;
@@ -17,26 +21,27 @@ import ml.mypals.litematicafastmove.sync.PendingMoveTracker;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicGpuData;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
-import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
-import org.joml.Vector4fc;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.function.Consumer;
 
 public final class PlacementMeshRenderer {
     private interface SectionVisitor {
@@ -44,6 +49,10 @@ public final class PlacementMeshRenderer {
     }
 
     private record TranslucentDraw(double distanceSq, PlacementMesh.GpuLayer layer, Vector3f offset) {}
+
+    private record Draw(PlacementMesh.GpuLayer layer, Vector3f offset) {}
+
+    private static final Map<ChunkSectionLayer, List<Draw>> DRAWS = new EnumMap<>(ChunkSectionLayer.class);
 
     private static volatile Frustum frustum;
 
@@ -53,16 +62,12 @@ public final class PlacementMeshRenderer {
         frustum = value;
     }
 
-    public static boolean appendDraws(Map<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> renderMap,
-                                      List<DynamicGpuData.Transform> transforms,
-                                      Matrix4fc modelView, Vector4fc colorModulator, Matrix4fc textureMatrix,
-                                      double cameraX, double cameraY, double cameraZ,
-                                      LocalIntRef maxIndexCount) {
+    public static void prepareDraws(double cameraX, double cameraY, double cameraZ) {
+        DRAWS.values().forEach(List::clear);
         MeshUploader.processQueues();
-        if (PlacementMeshManager.meshes().isEmpty()) return false;
+        if (PlacementMeshManager.meshes().isEmpty()) return;
         MoveInterpolator.update();
 
-        boolean[] added = {false};
         TranslucentSorter sorter = TranslucentSorter.forFrame();
         List<TranslucentDraw> translucentDraws = new ArrayList<>();
 
@@ -78,55 +83,70 @@ public final class PlacementMeshRenderer {
                     continue;
                 }
 
-                addDraw(renderMap, transforms, modelView, colorModulator, textureMatrix, maxIndexCount, layer, offset);
-                added[0] = true;
+                addDraw(layer, offset);
             }
         });
 
         translucentDraws.sort(Comparator.comparingDouble(TranslucentDraw::distanceSq));//Sort transparent...
         for (TranslucentDraw draw : translucentDraws) {
-            addDraw(renderMap, transforms, modelView, colorModulator, textureMatrix, maxIndexCount, draw.layer(), draw.offset());
-            added[0] = true;
-        }
-
-        return added[0];
-    }
-
-    private static void addDraw(Map<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> renderMap,
-                                List<DynamicGpuData.Transform> transforms,
-                                Matrix4fc modelView, Vector4fc colorModulator, Matrix4fc textureMatrix,
-                                LocalIntRef maxIndexCount, PlacementMesh.GpuLayer layer, Vector3f offset) {
-        final int slot = transforms.size();
-        transforms.add(new DynamicGpuData.Transform(modelView, colorModulator, offset, textureMatrix));
-        renderMap.get(layer.layer()).add(new RenderPass.Draw<>(0, layer.vertexBuffer(), layer.indexBuffer(),
-        layer.indexType(), 0, layer.indexCount(), 0, (slices, uploader) -> uploader.setUniform("DynamicTransforms", slices[slot])));
-
-        if (layer.indexBuffer() == null && layer.indexCount() > maxIndexCount.get()) {
-            maxIndexCount.set(layer.indexCount());
+            addDraw(draw.layer(), draw.offset());
         }
     }
 
-    public static void drawOverlays(OverlayRenderType type, Camera camera) {
+    private static void addDraw(PlacementMesh.GpuLayer layer, Vector3f offset) {
+        DRAWS.computeIfAbsent(layer.layer(), l -> new ArrayList<>()).add(new Draw(layer, offset));
+    }
+
+    public static void drawLayers(IWorldSchematicRenderer renderer, RenderTarget target, ChunkSectionLayerGroup group) {
+        boolean renderAsTranslucent = Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT.getBooleanValue();
+        boolean renderColliding = Configs.Visuals.RENDER_COLLIDING_SCHEMATIC_BLOCKS.getBooleanValue();
+        float alpha = renderAsTranslucent ? (float) Configs.Visuals.GHOST_BLOCK_ALPHA.getDoubleValue() : 1f;
+        Vector4f colorModulator = new Vector4f(1f, 1f, 1f, alpha);
+
+        for (Map.Entry<ChunkSectionLayer, List<Draw>> entry : DRAWS.entrySet()) {
+            ChunkSectionLayer layer = entry.getKey();
+            List<Draw> draws = entry.getValue();
+            if (draws.isEmpty() || layer.translucent() != (group == ChunkSectionLayerGroup.TRANSLUCENT)) continue;
+
+            Minecraft mc = Minecraft.getInstance();
+            GpuTextureView atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
+            renderer.getLegacyTerrainFixUniform().updateBuffer(atlas.getWidth(0), atlas.getHeight(0), 1f);
+
+            Matrix4f modelView = RenderSystem.getModelViewMatrixCopy();
+            Matrix4f textureMatrix = new Matrix4f();
+            List<DynamicGpuData.Transform> transforms = new ArrayList<>(draws.size());
+            for (Draw draw : draws) {
+                transforms.add(new DynamicGpuData.Transform(modelView, colorModulator, draw.offset(), textureMatrix));
+            }
+
+            draw("litematicafastmove:placement_" + layer.label(), target, ChunkRenderLayers.getPipeline(layer, renderAsTranslucent, renderColliding),
+                    PrimitiveTopology.QUADS, draws, transforms, pass -> {
+                        pass.setUniform("LegacyTerrainFix", renderer.getLegacyTerrainFixUniform().getCurrentBufferSlice());
+                        pass.setUniform("Sampler0", atlas, renderer.getGpuSampler());
+                        pass.setUniform("Sampler2", mc.gameRenderer.lightmap(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                    });
+            draws.clear();
+        }
+    }
+
+    public static void drawOverlays(OverlayRenderType type, Camera camera, RenderTarget target) {
         if (PlacementMeshManager.meshes().isEmpty()) return;
 
         Vec3 cameraPos = camera.position();
         Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
         Vector4f colorModulator = new Vector4f(1f, 1f, 1f, 1f);
         Matrix4f textureMatrix = new Matrix4f();
-        List<RenderPass.Draw<GpuBufferSlice[]>> draws = new ArrayList<>();
+        List<Draw> draws = new ArrayList<>();
         List<DynamicGpuData.Transform> transforms = new ArrayList<>();
-        int[] maxIndexCount = {0};
 
         forEachVisibleSection(cameraPos.x, cameraPos.y, cameraPos.z, false, (section, ox, oy, oz) -> {
             for (PlacementMesh.GpuLayer layer : section.layers()) {
                 if (layer.overlay() != type || layer.indexCount() <= 0 || layer.vertexBuffer().isClosed()) continue;
 
-                final int slot = transforms.size();
                 Matrix4f modelView = new Matrix4f(viewMatrix).translate((float) ox, (float) oy, (float) oz);
-                transforms.add(new DynamicGpuData.Transform(modelView, colorModulator, new Vector3f(), textureMatrix));
-                draws.add(new RenderPass.Draw<>(0, layer.vertexBuffer(), null, null, 0, layer.indexCount(), 0,
-                        (slices, uploader) -> uploader.setUniform("DynamicTransforms", slices[slot])));
-                maxIndexCount[0] = Math.max(maxIndexCount[0], layer.indexCount());
+                Vector3f offset = new Vector3f();
+                transforms.add(new DynamicGpuData.Transform(modelView, colorModulator, offset, textureMatrix));
+                draws.add(new Draw(layer, offset));
             }
         });
 
@@ -134,20 +154,36 @@ public final class PlacementMeshRenderer {
 
         boolean renderThrough = Configs.Visuals.SCHEMATIC_OVERLAY_RENDER_THROUGH.getBooleanValue() ||
                                 Hotkeys.RENDER_OVERLAY_THROUGH_BLOCKS.getKeybind().isKeybindHeld();
-        RenderPipeline pipeline = renderThrough ? type.renderThrough() : type.pipeline();
-        RenderTarget target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
-        GpuTextureView colorTexture = target.getColorTextureView();
-        GpuTextureView depthTexture = target.getDepthTextureView();
-        RenderSystem.AutoStorageIndexBuffer autoStorageIndexBuffer = RenderSystem.getSequentialBuffer(type.topology());
+        draw("litematicafastmove:placement_overlay", target, renderThrough ? type.renderThrough() : type.pipeline(),
+                type.topology(), draws, transforms, pass -> {});
+    }
+
+    private static void draw(String label, RenderTarget target, RenderPipeline pipeline, PrimitiveTopology topology,
+                             List<Draw> draws, List<DynamicGpuData.Transform> transforms, Consumer<RenderPass> uniforms) {
+        int maxIndexCount = 0;
+        for (Draw draw : draws) {
+            if (draw.layer().indexBuffer() == null) maxIndexCount = Math.max(maxIndexCount, draw.layer().indexCount());
+        }
+        RenderSystem.AutoStorageIndexBuffer sequential = RenderSystem.getSequentialBuffer(topology);
+        GpuBuffer sequentialBuffer = maxIndexCount > 0 ? sequential.getBuffer(maxIndexCount) : null;
         GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeTransforms(transforms.toArray(new DynamicGpuData.Transform[0]));
 
-        assert colorTexture != null;
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "litematicafastmove:placement_overlay", colorTexture, Optional.empty(), depthTexture, OptionalDouble.empty())) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+                () -> label, RenderPassLayouts.COLOR_DEPTH, target.getColorTextureView(), target.getDepthTextureView())) {
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
             RenderSystem.bindDefaultUniforms(pass);
-            pass.drawMultipleIndexed(draws, autoStorageIndexBuffer.getBuffer(maxIndexCount[0]), autoStorageIndexBuffer.type(),
-                    List.of("DynamicTransforms"), slices);
+            uniforms.accept(pass);
+            for (int i = 0; i < slices.length; i++) {
+                PlacementMesh.GpuLayer layer = draws.get(i).layer();
+                pass.setUniform("DynamicTransforms", slices[i]);
+                pass.setVertexBuffer(0, layer.vertexBuffer().slice());
+                if (layer.indexBuffer() != null) {
+                    pass.setIndexBuffer(layer.indexBuffer(), layer.indexType());
+                } else {
+                    pass.setIndexBuffer(sequentialBuffer, sequential.type());
+                }
+                pass.drawIndexed(layer.indexCount(), 1, 0, 0, 0);
+            }
         }
     }
 

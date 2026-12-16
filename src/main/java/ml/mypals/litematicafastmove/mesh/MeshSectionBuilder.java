@@ -1,15 +1,18 @@
 package ml.mypals.litematicafastmove.mesh;
 
-import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import fi.dy.masa.litematica.config.Configs;
-import fi.dy.masa.litematica.render.schematic.BlockModelCacheSchematic;
-import fi.dy.masa.litematica.render.schematic.BlockModelRendererSchematic;
-import fi.dy.masa.litematica.render.schematic.FluidModelRendererSchematic;
-import fi.dy.masa.litematica.render.schematic.IBlockOutputSchematic;
+import fi.dy.masa.litematica.render.schematic.block.BlockModelCacheSchematic;
+import fi.dy.masa.litematica.render.schematic.block.BlockModelRendererSchematic;
+import fi.dy.masa.litematica.render.schematic.block.FluidModelRendererSchematic;
+import fi.dy.masa.litematica.render.schematic.block.IBlockOutputSchematic;
+import fi.dy.masa.litematica.render.schematic.block.IFluidOutputSchematic;
+import fi.dy.masa.litematica.render.schematic.buffers.BufferBuilderSchematic;
+import fi.dy.masa.litematica.render.schematic.buffers.MeshDataSchematic;
 import fi.dy.masa.litematica.render.schematic.OverlayRenderType;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import fi.dy.masa.litematica.world.WorldSchematic;
@@ -22,7 +25,6 @@ import ml.mypals.litematicafastmove.mixin.BlockModelCacheSchematicAccessor;
 import ml.mypals.litematicafastmove.render.SchematicExit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.core.BlockPos;
@@ -186,7 +188,7 @@ public final class MeshSectionBuilder {
         List<PlacementMesh.CpuSection> sections = new ArrayList<>();
         DetachedBlockView view = new DetachedBlockView(accessor, world, clientLevel);
         EnumMap<ChunkSectionLayer, ByteBufferBuilder> allocators = new EnumMap<>(ChunkSectionLayer.class);
-        EnumMap<ChunkSectionLayer, BufferBuilder> builders = new EnumMap<>(ChunkSectionLayer.class);
+        EnumMap<ChunkSectionLayer, BufferBuilderSchematic> builders = new EnumMap<>(ChunkSectionLayer.class);
         ByteBufferBuilder sortAllocator = new ByteBufferBuilder(64 * 1024);
 
         Direction.Axis clipAxis = range != null ? range.axis() : null;
@@ -210,7 +212,7 @@ public final class MeshSectionBuilder {
         boolean renderFluids = Configs.Visuals.ENABLE_SCHEMATIC_FLUIDS.getBooleanValue();
         boolean renderColliding = Configs.Visuals.RENDER_COLLIDING_SCHEMATIC_BLOCKS.getBooleanValue();
 
-        FluidRenderer.Output fluidOutput = layer -> builder(builders, allocators, layer);
+        IFluidOutputSchematic fluidOutput = layer -> builder(builders, allocators, layer);
         IBlockOutputSchematic blockOutput = (bx, by, bz, quad, inst) ->
                 builder(builders, allocators, translucent ? ChunkSectionLayer.TRANSLUCENT : quad.materialInfo().layer())
                         .putBlockBakedQuad(bx, by, bz, quad, inst);
@@ -220,11 +222,11 @@ public final class MeshSectionBuilder {
         BlockPos.MutableBlockPos overlayClientPos = new BlockPos.MutableBlockPos();
 
         EnumMap<OverlayRenderType, ByteBufferBuilder> overlayAllocators = new EnumMap<>(OverlayRenderType.class);
-        EnumMap<OverlayRenderType, BufferBuilder> overlayBuilders = new EnumMap<>(OverlayRenderType.class);
+        EnumMap<OverlayRenderType, BufferBuilderSchematic> overlayBuilders = new EnumMap<>(OverlayRenderType.class);
         OverlayMeshBuilder overlay = OverlayMeshBuilder.isEnabled()
                 ? new OverlayMeshBuilder(view,
                         p -> clientLevel.getBlockState(overlayClientPos.setWithOffset(p, clientDelta)),
-                        type -> overlayBuilders.computeIfAbsent(type, t -> new BufferBuilder(
+                        type -> overlayBuilders.computeIfAbsent(type, t -> new BufferBuilderSchematic(
                                 overlayAllocators.computeIfAbsent(t, k -> new ByteBufferBuilder(256 * 1024)),
                                 t.topology(), t.vertexFormat())))
                 : null;
@@ -290,14 +292,14 @@ public final class MeshSectionBuilder {
                         }
                     }
 
-                    for (Map.Entry<ChunkSectionLayer, BufferBuilder> entry : builders.entrySet()) {
-                        MeshData meshData = entry.getValue().build();
+                    for (Map.Entry<ChunkSectionLayer, BufferBuilderSchematic> entry : builders.entrySet()) {
+                        MeshDataSchematic meshData = entry.getValue().buildSchematicMesh();
                         if (meshData == null) continue;
 
                         ByteBuffer indices = null;
                         MeshData.SortState sortState = null;
                         if (entry.getKey().translucent()) {
-                            sortState = meshData.sortQuads(sortAllocator, VertexSorting.byDistance(
+                            sortState = meshData.sortQuadsSchematic(sortAllocator, VertexSorting.byDistance(
                                     (float) (camera.x - sectionOrigin.getX() - clientDelta.getX()),
                                     (float) (camera.y - sectionOrigin.getY() - clientDelta.getY()),
                                     (float) (camera.z - sectionOrigin.getZ() - clientDelta.getZ())));
@@ -313,8 +315,8 @@ public final class MeshSectionBuilder {
                                 meshData.drawState().indexCount(), indices, sortState != null ? sortState.indexType() : null, sortState, hash(vertices)));
                         meshData.close();
                     }
-                    for (Map.Entry<OverlayRenderType, BufferBuilder> entry : overlayBuilders.entrySet()) {
-                        MeshData meshData = entry.getValue().build();
+                    for (Map.Entry<OverlayRenderType, BufferBuilderSchematic> entry : overlayBuilders.entrySet()) {
+                        MeshDataSchematic meshData = entry.getValue().buildSchematicMesh();
                         if (meshData != null) {
                             ByteBuffer vertices = copy(meshData.vertexBuffer());
                             layers.add(new PlacementMesh.CpuLayer(null, entry.getKey(), vertices,
@@ -346,11 +348,11 @@ public final class MeshSectionBuilder {
 
     private static void tessellate(DetachedBlockView view, BlockState state, BlockPos pos,
                                    BlockModelRendererSchematic blockRenderer, FluidModelRendererSchematic fluidRenderer,
-                                   IBlockOutputSchematic blockOutput, FluidRenderer.Output fluidOutput, boolean renderFluids) {
+                                   IBlockOutputSchematic blockOutput, IFluidOutputSchematic fluidOutput, boolean renderFluids) {
         try {
             FluidState fluidState = state.getFluidState();
             if (renderFluids && !fluidState.isEmpty()) {
-                fluidRenderer.tesselate(view, pos, fluidOutput, state, fluidState);
+                fluidRenderer.tesselateSchematic(view, pos, fluidOutput, state, fluidState);
             }
 
             if (state.getRenderShape() == RenderShape.MODEL) {
@@ -365,11 +367,11 @@ public final class MeshSectionBuilder {
         }
     }
 
-    private static BufferBuilder builder(EnumMap<ChunkSectionLayer, BufferBuilder> builders,
+    private static BufferBuilderSchematic builder(EnumMap<ChunkSectionLayer, BufferBuilderSchematic> builders,
                                          EnumMap<ChunkSectionLayer, ByteBufferBuilder> allocators, ChunkSectionLayer layer) {
-        return builders.computeIfAbsent(layer, l -> new BufferBuilder(
+        return builders.computeIfAbsent(layer, l -> new BufferBuilderSchematic(
                 allocators.computeIfAbsent(l, k -> new ByteBufferBuilder(k.bufferSize())),
-                PrimitiveTopology.QUADS, l.vertexFormat()));
+                PrimitiveTopology.QUADS, DefaultVertexFormat.BLOCK));
     }
 
     private static ByteBuffer copy(ByteBuffer source) {

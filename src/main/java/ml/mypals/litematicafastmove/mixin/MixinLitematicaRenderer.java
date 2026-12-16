@@ -3,12 +3,12 @@ package ml.mypals.litematicafastmove.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.PoseStack;
 import fi.dy.masa.litematica.render.IWorldSchematicRenderer;
 import fi.dy.masa.litematica.render.LitematicaRenderer;
 import ml.mypals.litematicafastmove.render.SchematicExit;
 import net.minecraft.client.Camera;
+import net.minecraft.client.renderer.LevelTargetBundle;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -22,9 +22,9 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 public class MixinLitematicaRenderer {
 
     @WrapMethod(method = "piecewiseDrawBlockLayerGroup")
-    private void routeTerrain(RenderTarget fb, ChunkSectionLayerGroup group, Operation<Void> original) {
+    private void routeTerrain(LevelTargetBundle targets, ChunkSectionLayerGroup group, Operation<Void> original) {
         SchematicExit.portal(() -> {
-            original.call(SchematicExit.redirect(fb), group);
+            original.call(targets, group);
             if (group == ChunkSectionLayerGroup.OPAQUE) {
                 SchematicExit.flushBatch();
             }

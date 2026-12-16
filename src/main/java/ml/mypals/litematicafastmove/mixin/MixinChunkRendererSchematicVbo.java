@@ -4,9 +4,9 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.sugar.Local;
 import fi.dy.masa.litematica.data.DataManager;
-import fi.dy.masa.litematica.render.schematic.ChunkCacheSchematic;
+import fi.dy.masa.litematica.render.schematic.cache.ChunkCacheSchematic;
 import fi.dy.masa.litematica.render.schematic.ChunkMeshDataSchematic;
-import fi.dy.masa.litematica.render.schematic.ChunkRenderDispatcherBuffers;
+import fi.dy.masa.litematica.render.schematic.ChunkRenderDispatcherBufferPack;
 import fi.dy.masa.litematica.render.schematic.ChunkRenderTaskSchematic;
 import fi.dy.masa.litematica.render.schematic.ChunkRendererSchematicVbo;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacementManager;
@@ -51,7 +51,7 @@ public abstract class MixinChunkRendererSchematicVbo {
 
     @Inject(method = "rebuildChunk", at = @At(value = "INVOKE",
             target = "Lfi/dy/masa/litematica/render/schematic/ChunkMeshDataSchematic;setTimeBuilt(J)V"))
-    private void addTakenOverBlockEntities(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack, CallbackInfo ci,
+    private void addTakenOverBlockEntities(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBufferPack pack, CallbackInfo ci,
                                            @Local ChunkMeshDataSchematic chunkMeshData) {
         if (this.schematicWorldView == null) return;
 
@@ -66,12 +66,12 @@ public abstract class MixinChunkRendererSchematicVbo {
     }
 
     @WrapMethod(method = "rebuildChunk")
-    private void plainFormatRebuild(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack, Operation<Void> original) {
+    private void plainFormatRebuild(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBufferPack pack, Operation<Void> original) {
         SchematicExit.plainFormat(() -> original.call(task, pack));
     }
 
     @WrapMethod(method = "resortTransparency")
-    private void plainFormatResort(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack, Operation<Void> original) {
+    private void plainFormatResort(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBufferPack pack, Operation<Void> original) {
         SchematicExit.plainFormat(() -> original.call(task, pack));
     }
 }

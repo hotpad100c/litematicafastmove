@@ -3,17 +3,17 @@ package ml.mypals.litematicafastmove.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.commands.RenderPass;
+import fi.dy.masa.litematica.render.IWorldSchematicRenderer;
+import fi.dy.masa.litematica.render.schematic.ChunkRenderBatchDrawSimple;
 import fi.dy.masa.litematica.render.schematic.OverlayRenderType;
 import fi.dy.masa.litematica.render.schematic.WorldRendererSchematic;
 import ml.mypals.litematicafastmove.mesh.PlacementMeshManager;
 import ml.mypals.litematicafastmove.mesh.PlacementMeshRenderer;
+import ml.mypals.litematicafastmove.render.SchematicExit;
 import ml.mypals.litematicafastmove.sync.PendingMoveTracker;
 import net.minecraft.client.Camera;
-import net.minecraft.client.renderer.DynamicGpuData;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -23,43 +23,49 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
 import net.minecraft.util.profiling.ProfilerFiller;
-import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
-import org.joml.Vector4fc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
-import java.util.List;
-import java.util.Map;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = WorldRendererSchematic.class, remap = false)
 public class MixinWorldRendererSchematic {
 
 
-    @ModifyVariable(method = "prepareBlockLayers", at = @At("LOAD"), name = "startedDrawing")
-    private boolean appendDetachedPlacementDraws(boolean startedDrawing,
-                                                 @Local(argsOnly = true) Matrix4fc modelView,
-                                                 @Local(argsOnly = true, ordinal = 0) double cameraX,
-                                                 @Local(argsOnly = true, ordinal = 1) double cameraY,
-                                                 @Local(argsOnly = true, ordinal = 2) double cameraZ,
-                                                 @Local(name = "transformValues") List<DynamicGpuData.Transform> transformValues,
-                                                 @Local(name = "renderMap") Map<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> renderMap,
-                                                 @Local(name = "colorMod") Vector4fc colorMod,
-                                                 @Local(name = "texMatrix") Matrix4f texMatrix,
-                                                 @Local(name = "indexCount") LocalIntRef indexCount) {
-        boolean added = PlacementMeshRenderer.appendDraws(renderMap, transformValues, modelView, colorMod, texMatrix,
-                cameraX, cameraY, cameraZ, indexCount);
-        return startedDrawing || added;
+    @Inject(method = "prepareBlockLayers", at = @At("RETURN"))
+    private void prepareDetachedPlacements(Matrix4fc modelView, double cameraX, double cameraY, double cameraZ, ProfilerFiller profiler,
+                                           CallbackInfoReturnable<Integer> cir) {
+        PlacementMeshRenderer.prepareDraws(cameraX, cameraY, cameraZ);
     }
 
-    @Inject(method = "renderBlockOverlay", at = @At("RETURN"))
-    private void drawDetachedPlacementOverlays(CallbackInfo ci, @Local(argsOnly = true) OverlayRenderType type, @Local(argsOnly = true) Camera camera) {
-        PlacementMeshRenderer.drawOverlays(type, camera);
+    // 经 EXIT 绘制时光影包不影响投影，不需要 Litematica 的光影警告
+    @WrapOperation(method = "drawBlockLayerGroup", at = @At(value = "INVOKE",
+            target = "Lfi/dy/masa/litematica/compat/iris/IrisCompat;isShaderActive()Z"))
+    private boolean noShaderWarningWhenRouted(Operation<Boolean> original) {
+        return original.call() && !SchematicExit.isActive();
+    }
+
+    @WrapOperation(method = "drawBlockLayerGroup", at = @At(value = "INVOKE",
+            target = "Lfi/dy/masa/litematica/render/schematic/ChunkRenderBatchDrawSimple;drainQueue(Lfi/dy/masa/litematica/render/IWorldSchematicRenderer;Lcom/mojang/blaze3d/pipeline/RenderTarget;Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;)V"))
+    private void drawDetachedPlacements(ChunkRenderBatchDrawSimple batch, IWorldSchematicRenderer renderer, RenderTarget target,
+                                        ChunkSectionLayerGroup group, Operation<Void> original) {
+        RenderTarget routed = SchematicExit.redirect(target);
+        original.call(batch, renderer, routed, group);
+        PlacementMeshRenderer.drawLayers(renderer, routed, group);
+    }
+
+    @WrapOperation(method = "renderBlockOverlays", at = @At(value = "INVOKE",
+            target = "Lfi/dy/masa/litematica/render/schematic/ChunkRenderBatchDrawSimple;drainOverlayQueue(Lfi/dy/masa/litematica/render/IWorldSchematicRenderer;Lcom/mojang/blaze3d/pipeline/RenderTarget;)V"))
+    private void drawDetachedPlacementOverlays(ChunkRenderBatchDrawSimple batch, IWorldSchematicRenderer renderer, RenderTarget target,
+                                               Operation<Void> original, @Local(argsOnly = true) Camera camera) {
+        RenderTarget routed = SchematicExit.redirect(target);
+        original.call(batch, renderer, routed);
+        PlacementMeshRenderer.drawOverlays(OverlayRenderType.QUAD, camera, routed);
+        PlacementMeshRenderer.drawOverlays(OverlayRenderType.FAKE_OUTLINE, camera, routed);
     }
 
     @WrapOperation(method = "renderEntities", at = @At(value = "INVOKE",

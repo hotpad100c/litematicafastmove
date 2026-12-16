@@ -1,7 +1,7 @@
 package ml.mypals.litematicafastmove.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import fi.dy.masa.litematica.render.schematic.FluidModelRendererSchematic;
+import fi.dy.masa.litematica.render.schematic.block.FluidModelRendererSchematic;
 import fi.dy.masa.malilib.util.position.LayerRange;
 import ml.mypals.litematicafastmove.mesh.MeshSectionBuilder;
 import net.minecraft.core.BlockPos;

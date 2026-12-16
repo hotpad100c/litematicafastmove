@@ -146,7 +146,7 @@ public abstract class MixinSchematicVerifier extends TaskBase {
      */
     @Unique
     private boolean litematicafastmove$mergeResults(AsyncSchematicVerifier.Session session) {
-        long deadline = DataManager.getClientTickStartTime() + FastMoveConfig.VERIFIER_MERGE_MILLIS_PER_TICK.getIntegerValue() * 1_000_000L;
+        long deadline = DataManager.getInstance().getClientTickStartTime() + FastMoveConfig.VERIFIER_MERGE_MILLIS_PER_TICK.getIntegerValue() * 1_000_000L;
         boolean changed = false;
 
         while (System.nanoTime() < deadline) {
