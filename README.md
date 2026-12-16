@@ -16,7 +16,7 @@ Features:
 
 Requires Litematica, malilib, and the bundled [EXIT](https://github.com/hotpad100c/emergency-exit), which allows placement rendering to bypass shader packs.
 
-Supported versions: 26.3 (main branch), 1.21.11, 1.21.8, 1.21.4, 1.21.1, 1.20.6, 1.20.4, 1.20.2, 1.20.1, 1.19.3, 1.18.2, 1.17.1, 1.16.5 (respective `port/<mc>` branches).
+Supported versions: 26.4, 26.3 (main branch), 26.2, 26.1.2, 1.21.11, 1.21.8, 1.21.4, 1.21.1, 1.20.6, 1.20.4, 1.20.2, 1.20.1, 1.19.3, 1.18.2, 1.17.1, 1.16.5 (respective `port/<mc>` branches).
 
 ## Configuration
 
