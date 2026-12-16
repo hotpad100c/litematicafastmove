@@ -2,6 +2,7 @@ package ml.mypals.litematicafastmove.mesh;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import fi.dy.masa.litematica.config.Configs;
+import fi.dy.masa.litematica.config.Hotkeys;
 import fi.dy.masa.litematica.render.RenderUtils;
 import fi.dy.masa.litematica.render.schematic.BlockModelCacheSchematic;
 import fi.dy.masa.litematica.render.schematic.OverlayRenderType;
@@ -20,6 +21,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
@@ -35,6 +37,11 @@ final class OverlayMeshBuilder {
     interface ClientView {
         BlockState get(BlockPos buildPos);
     }
+
+    // Litematica 0.27.15 / 0.28.9 / 0.29.2 把 OUTLINE 改名为 FAKE_OUTLINE，顶点需要法线和线宽
+    private static final OverlayRenderType OUTLINE = Arrays.stream(OverlayRenderType.values())
+            .filter(type -> type != OverlayRenderType.QUAD).findFirst().orElseThrow();
+    private static final boolean FAKE_LINES = OUTLINE.name().equals("FAKE_OUTLINE");
 
     private final DetachedBlockView schematic;
     private final ClientView client;
@@ -52,6 +59,7 @@ final class OverlayMeshBuilder {
     private final boolean ignoreClientFluids = Configs.Visuals.IGNORE_EXISTING_FLUIDS.getBooleanValue();
     private final boolean ignoreCropAge = Configs.Visuals.IGNORE_CROP_AGE.getBooleanValue();
     private final boolean differentBlocks = Configs.Generic.ENABLE_DIFFERENT_BLOCKS.getBooleanValue();
+    private final float lineWidth = FAKE_LINES ? configuredLineWidth() : 1.0f;
     private final IgnoreBlockRegistry ignoreBlockRegistry = new IgnoreBlockRegistry();
 
     private final BlockPos.MutableBlockPos relPos = new BlockPos.MutableBlockPos();
@@ -134,9 +142,8 @@ final class OverlayMeshBuilder {
     }
 
     private void renderOutlines(OverlayType type, Color4f baseColor, BlockPos pos, BlockState stateSchematic, boolean missing) {
-        BufferBuilder lines = this.buffers.apply(OverlayRenderType.OUTLINE);
+        BufferBuilder lines = this.buffers.apply(OUTLINE);
         Color4f color = new Color4f(baseColor.r, baseColor.g, baseColor.b, 1f);
-        float lineWidth = 1.0f;
         boolean useDefault = false;
 
         if (this.reducedInnerSides) {
@@ -161,18 +168,18 @@ final class OverlayMeshBuilder {
                 } else {
                     List<BlockStateModelPart> modelParts = getModelParts(stateSchematic);
                     if (RenderUtils.hasQuads(modelParts)) {
-                        RenderUtils.drawDebugBlockModelOutlinesBatched(modelParts, stateSchematic, this.relPos, color, 0, lineWidth, lines);
+                        this.drawModelOutlines(modelParts, stateSchematic, color, lines);
                     } else {
                         useDefault = true;
                     }
                 }
             } else {
-                this.renderReducedEdges(pos, adjTypes, baseColor, lineWidth, lines);
+                this.renderReducedEdges(pos, adjTypes, baseColor, lines);
             }
         } else if (missing && this.modelOutline) {
             List<BlockStateModelPart> modelParts = getModelParts(stateSchematic);
             if (RenderUtils.hasQuads(modelParts)) {
-                RenderUtils.drawDebugBlockModelOutlinesBatched(modelParts, stateSchematic, this.relPos, color, 0, lineWidth, lines);
+                this.drawModelOutlines(modelParts, stateSchematic, color, lines);
             } else {
                 useDefault = true;
             }
@@ -182,13 +189,32 @@ final class OverlayMeshBuilder {
 
         if (useDefault) {
             try {
-                RenderUtils.drawBlockBoundingBoxOutlinesBatchedDebugLines(this.relPos, color, 0, lineWidth, lines);
+                if (FAKE_LINES) {
+                    fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxOutlinesBatchedFakeLines(this.relPos, color, 0, this.lineWidth, lines);
+                } else {
+                    RenderUtils.drawBlockBoundingBoxOutlinesBatchedDebugLines(this.relPos, color, 0, this.lineWidth, lines);
+                }
             } catch (Exception ignored) {
             }
         }
     }
 
-    private void renderReducedEdges(BlockPos pos, OverlayType[][][] adjTypes, Color4f color, float lineWidth, BufferBuilder lines) {
+    private void drawModelOutlines(List<BlockStateModelPart> modelParts, BlockState state, Color4f color, BufferBuilder lines) {
+        if (FAKE_LINES) {
+            RenderUtils.drawDebugBlockModelFakeOutlinesBatched(modelParts, state, this.relPos, color, 0, this.lineWidth, lines);
+        } else {
+            RenderUtils.drawDebugBlockModelOutlinesBatched(modelParts, state, this.relPos, color, 0, this.lineWidth, lines);
+        }
+    }
+
+    private static float configuredLineWidth() {
+        boolean renderThrough = Configs.Visuals.SCHEMATIC_OVERLAY_RENDER_THROUGH.getBooleanValue() ||
+                                Hotkeys.RENDER_OVERLAY_THROUGH_BLOCKS.getKeybind().isKeybindHeld();
+        return renderThrough ? Configs.Visuals.SCHEMATIC_OVERLAY_OUTLINE_WIDTH_THROUGH.getFloatValue()
+                             : Configs.Visuals.SCHEMATIC_OVERLAY_OUTLINE_WIDTH.getFloatValue();
+    }
+
+    private void renderReducedEdges(BlockPos pos, OverlayType[][][] adjTypes, Color4f color, BufferBuilder lines) {
         OverlayType[] neighborTypes = new OverlayType[4];
         Vec3i[] neighborPositions = new Vec3i[4];
 
@@ -227,7 +253,11 @@ final class OverlayMeshBuilder {
 
                     if (posTmp.getX() == pos.getX() && posTmp.getY() == pos.getY() && posTmp.getZ() == pos.getZ()) {
                         try {
-                            RenderUtils.drawBlockBoxEdgeBatchedDebugLines(this.relPos, axis, corner, color, lineWidth, lines);
+                            if (FAKE_LINES) {
+                                RenderUtils.drawBlockBoxEdgeBatchedFakeLines(this.relPos, axis, corner, color, this.lineWidth, lines);
+                            } else {
+                                RenderUtils.drawBlockBoxEdgeBatchedDebugLines(this.relPos, axis, corner, color, this.lineWidth, lines);
+                            }
                         } catch (IllegalStateException ignored) {
                             return;
                         }
