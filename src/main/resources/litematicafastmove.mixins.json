@@ -6,6 +6,7 @@
     "BlockModelCacheSchematicAccessor",
     "MixinBlockModelRendererSchematic",
     "MixinChunkRendererSchematicVbo",
+    "MixinChunkSchematic",
     "MixinClientLevel",
     "MixinClientPacketListener",
     "MixinConfigs",
