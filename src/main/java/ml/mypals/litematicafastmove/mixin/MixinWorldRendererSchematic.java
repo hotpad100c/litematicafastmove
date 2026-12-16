@@ -58,7 +58,7 @@ public class MixinWorldRendererSchematic {
     }
 
     @Inject(method = "renderBlockOverlay", at = @At("RETURN"))
-    private void drawDetachedPlacementOverlays(OverlayRenderType type, Camera camera, float lineWidth, ProfilerFiller profiler, CallbackInfo ci) {
+    private void drawDetachedPlacementOverlays(CallbackInfo ci, @Local(argsOnly = true) OverlayRenderType type, @Local(argsOnly = true) Camera camera) {
         PlacementMeshRenderer.drawOverlays(type, camera);
     }
 
