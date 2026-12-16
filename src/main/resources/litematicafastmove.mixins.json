@@ -5,8 +5,10 @@
   "client": [
     "MixinBlockModelRendererSchematic",
     "MixinChunkFixUniform",
+    "MixinChunkManagerSchematic",
     "MixinChunkRenderBatchDraw",
     "MixinChunkRendererSchematicVbo",
+    "MixinChunkSchematic",
     "MixinClientLevel",
     "MixinClientPacketListener",
     "MixinConfigs",
